@@ -98,13 +98,16 @@ vercel login
 The spreadsheet shows results as:
 
 ```
-|                    | GPQA Diamond           | MMLU                   |
-|--------------------|------------------------|------------------------|
-| Claude 3.5 Sonnet  | 72.5% [68.2%, 76.8%]  | 85.3% [82.1%, 88.5%]  |
-| Claude 3 Haiku     | 45.2% [40.1%, 50.3%]  | 68.9% [65.2%, 72.6%]  |
+|                    | GPQA Diamond           |        | MMLU                   |        |
+|--------------------|------------------------|--------|------------------------|--------|
+| Claude 3.5 Sonnet  | 72.5%                  | [68.2%, 76.8%] | 85.3%          | [82.1%, 88.5%] |
+| Claude 3 Haiku     | 45.2%                  | [40.1%, 50.3%] | 68.9%          | [65.2%, 72.6%] |
 ```
 
-Each cell is hyperlinked to an interactive HTML report on Vercel.
+- Score column: **bold**, hyperlinked to HTML report
+- CI column: gray text
+
+Each eval header spans both columns (merged cells).
 
 ## Project Structure
 

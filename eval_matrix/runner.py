@@ -83,6 +83,7 @@ def run_eval(
     epochs: int = 4,
     log_dir: str | Path = "./logs",
     limit: int | None = None,
+    cache: bool = True,
 ) -> EvalResult:
     """Run an evaluation and return results with CIs.
 
@@ -93,6 +94,7 @@ def run_eval(
         epochs: Number of epochs (more = better CI estimation)
         log_dir: Directory to store eval logs
         limit: Max samples to run (None = all)
+        cache: Enable model output caching (default: True)
 
     Returns:
         EvalResult with accuracy and 95% confidence interval
@@ -105,6 +107,7 @@ def run_eval(
         epochs=epochs,
         log_dir=str(log_dir),
         limit=limit,
+        cache=cache,
         **task_args,
     )
 

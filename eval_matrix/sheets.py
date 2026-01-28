@@ -7,6 +7,9 @@ from google.oauth2 import service_account
 
 from .runner import EvalResult
 
+# Gray color for CI text
+GRAY_COLOR = {"red": 0.5, "green": 0.5, "blue": 0.5}
+
 
 def get_client(credentials_path: str | Path | None = None) -> gspread.Client:
     """Get authenticated gspread client.
@@ -26,7 +29,7 @@ def get_client(credentials_path: str | Path | None = None) -> gspread.Client:
     if not creds_file.exists():
         raise FileNotFoundError(
             f"Credentials not found at {creds_file}. "
-            "Set GOOGLE_APPLICATION_CREDENTIALS or run 'eval-matrix setup'"
+            "Set GOOGLE_APPLICATION_CREDENTIALS or run 'ai-eval-matrix setup'"
         )
 
     scopes = [
@@ -50,17 +53,34 @@ def get_or_create_worksheet(
     try:
         return spreadsheet.worksheet(worksheet_name)
     except gspread.exceptions.WorksheetNotFound:
-        return spreadsheet.add_worksheet(worksheet_name, rows=100, cols=26)
+        return spreadsheet.add_worksheet(worksheet_name, rows=100, cols=52)
+
+
+def col_letter(col_idx: int) -> str:
+    """Convert 0-indexed column to letter(s) (0='A', 25='Z', 26='AA')."""
+    result = ""
+    while col_idx >= 0:
+        result = chr(ord("A") + (col_idx % 26)) + result
+        col_idx = col_idx // 26 - 1
+    return result
 
 
 def setup_headers(
     worksheet: gspread.Worksheet,
+    spreadsheet_id: str,
     variant_names: list[str],
     eval_names: list[str],
 ) -> None:
-    """Set up the matrix headers (variant names in col A, eval names in row 1)."""
-    # Row 1: empty cell + eval names
-    header_row = [""] + eval_names
+    """Set up the matrix headers with merged cells for eval names.
+
+    Each eval gets 2 columns: score (bold, hyperlinked) and CI (gray).
+    Header cells are merged to span both columns.
+    """
+    # Build header row: empty cell + eval names (each spanning 2 cols)
+    header_row = [""]
+    for eval_name in eval_names:
+        header_row.extend([eval_name, ""])  # Name in first col, empty in second
+
     worksheet.update("A1", [header_row])
 
     # Column A: variant names (starting at row 2)
@@ -68,15 +88,94 @@ def setup_headers(
     if variant_col:
         worksheet.update(f"A2:A{len(variant_names) + 1}", variant_col)
 
-    # Format headers
-    worksheet.format("A1:Z1", {"textFormat": {"bold": True}})
+    # Format variant names column (bold)
     worksheet.format("A1:A100", {"textFormat": {"bold": True}})
 
+    # Merge header cells and format for each eval
+    spreadsheet = worksheet.spreadsheet
+    sheet_id = worksheet.id
+    requests = []
 
-def get_cell_address(row_idx: int, col_idx: int) -> str:
-    """Convert 0-indexed row/col to cell address (e.g., 'B2')."""
-    col_letter = chr(ord("A") + col_idx)
-    return f"{col_letter}{row_idx + 1}"
+    for i, eval_name in enumerate(eval_names):
+        # Each eval starts at column B + (i * 2), so column index 1 + (i * 2)
+        start_col = 1 + (i * 2)
+        end_col = start_col + 2
+
+        # Merge the two header cells
+        requests.append({
+            "mergeCells": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 0,
+                    "endRowIndex": 1,
+                    "startColumnIndex": start_col,
+                    "endColumnIndex": end_col,
+                },
+                "mergeType": "MERGE_ALL",
+            }
+        })
+
+        # Format header (bold, centered)
+        requests.append({
+            "repeatCell": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 0,
+                    "endRowIndex": 1,
+                    "startColumnIndex": start_col,
+                    "endColumnIndex": end_col,
+                },
+                "cell": {
+                    "userEnteredFormat": {
+                        "textFormat": {"bold": True},
+                        "horizontalAlignment": "CENTER",
+                    }
+                },
+                "fields": "userEnteredFormat(textFormat,horizontalAlignment)",
+            }
+        })
+
+        # Format CI column (gray text) for all data rows
+        ci_col = start_col + 1
+        requests.append({
+            "repeatCell": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 1,
+                    "endRowIndex": 100,
+                    "startColumnIndex": ci_col,
+                    "endColumnIndex": ci_col + 1,
+                },
+                "cell": {
+                    "userEnteredFormat": {
+                        "textFormat": {"foregroundColorStyle": {"rgbColor": GRAY_COLOR}},
+                    }
+                },
+                "fields": "userEnteredFormat(textFormat)",
+            }
+        })
+
+        # Format score column (bold) for all data rows
+        requests.append({
+            "repeatCell": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "startRowIndex": 1,
+                    "endRowIndex": 100,
+                    "startColumnIndex": start_col,
+                    "endColumnIndex": start_col + 1,
+                },
+                "cell": {
+                    "userEnteredFormat": {
+                        "textFormat": {"bold": True},
+                    }
+                },
+                "fields": "userEnteredFormat(textFormat)",
+            }
+        })
+
+    if requests:
+        spreadsheet.batch_update({"requests": requests})
 
 
 def update_result_cell(
@@ -86,29 +185,36 @@ def update_result_cell(
     result: EvalResult,
     report_url: str | None = None,
 ) -> None:
-    """Update a cell with score + CI, optionally hyperlinked to report.
+    """Update score and CI cells for a result.
 
     Args:
         worksheet: The worksheet to update
         variant_idx: 0-indexed row (variant 0 = row 2 in sheet)
-        eval_idx: 0-indexed column (eval 0 = column B in sheet)
+        eval_idx: 0-indexed eval (eval 0 = columns B-C in sheet)
         result: The evaluation result
-        report_url: Optional URL to link the cell to
+        report_url: Optional URL to link the score cell to
     """
-    # Row 2+ for variants (row 1 is header), Col B+ for evals (col A is labels)
+    # Row 2+ for variants (row 1 is header)
     row = variant_idx + 2
-    col = eval_idx + 2  # 1-indexed for gspread
 
-    cell_text = result.ci_text
+    # Each eval takes 2 columns, starting at column B (index 1)
+    score_col = 1 + (eval_idx * 2)  # 0-indexed
+    ci_col = score_col + 1
+
+    # Score cell (bold, hyperlinked)
+    score_text = f"{result.accuracy:.1%}"
+    score_addr = f"{col_letter(score_col)}{row}"
 
     if report_url:
-        # Use HYPERLINK formula
-        formula = f'=HYPERLINK("{report_url}","{cell_text}")'
-        cell_addr = get_cell_address(row - 1, col - 1)
-        worksheet.update(cell_addr, formula, raw=False)
+        formula = f'=HYPERLINK("{report_url}","{score_text}")'
+        worksheet.update(score_addr, formula, raw=False)
     else:
-        # Plain text
-        worksheet.update_cell(row, col, cell_text)
+        worksheet.update(score_addr, score_text)
+
+    # CI cell (gray)
+    ci_text = f"[{result.ci_lower:.1%}, {result.ci_upper:.1%}]"
+    ci_addr = f"{col_letter(ci_col)}{row}"
+    worksheet.update(ci_addr, ci_text)
 
 
 def find_variant_row(worksheet: gspread.Worksheet, variant_name: str) -> int | None:
@@ -121,11 +227,15 @@ def find_variant_row(worksheet: gspread.Worksheet, variant_name: str) -> int | N
 
 
 def find_eval_col(worksheet: gspread.Worksheet, eval_name: str) -> int | None:
-    """Find the column index (0-indexed, excluding label col) for an eval."""
+    """Find the eval index (0-indexed) for an eval name."""
     row_1 = worksheet.row_values(1)  # Row 1
-    for i, name in enumerate(row_1[1:], start=0):  # Skip label column
+    # Eval names are at positions 1, 3, 5, ... (every other cell starting at B)
+    eval_idx = 0
+    for i, name in enumerate(row_1[1:], start=1):  # Skip column A
         if name == eval_name:
-            return i
+            return eval_idx
+        if i % 2 == 1:  # Odd positions (B, D, F, ...) are where eval names are
+            eval_idx += 1
     return None
 
 
@@ -147,7 +257,7 @@ class MatrixSheet:
 
     def setup(self, variant_names: list[str], eval_names: list[str]) -> None:
         """Initialize the matrix with headers."""
-        setup_headers(self.worksheet, variant_names, eval_names)
+        setup_headers(self.worksheet, self.spreadsheet_id, variant_names, eval_names)
 
     def update(
         self,

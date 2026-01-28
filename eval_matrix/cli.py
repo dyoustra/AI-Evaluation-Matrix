@@ -21,9 +21,10 @@ def cli():
 @click.option("--model", "-m", help="Override model (creates ad-hoc variant)")
 @click.option("--config", "-c", "config_path", default="config.yaml", help="Config file")
 @click.option("--limit", "-l", type=int, help="Limit samples per eval")
+@click.option("--no-cache", is_flag=True, help="Disable model output caching")
 @click.option("--no-deploy", is_flag=True, help="Skip Vercel deployment")
 @click.option("--no-sheets", is_flag=True, help="Skip Google Sheets update")
-def run(variant, evals, model, config_path, limit, no_deploy, no_sheets):
+def run(variant, evals, model, config_path, limit, no_cache, no_deploy, no_sheets):
     """Run evaluations and update the matrix."""
     cfg = load_config(config_path)
 
@@ -81,6 +82,7 @@ def run(variant, evals, model, config_path, limit, no_deploy, no_sheets):
                     epochs=cfg.epochs,
                     log_dir=cfg.log_dir,
                     limit=limit,
+                    cache=not no_cache,
                 )
                 click.echo(f"  ✅ {result.ci_text}")
 
