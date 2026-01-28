@@ -1,0 +1,44 @@
+# AI Evaluation Matrix Configuration
+
+# Google Sheets settings
+sheets:
+  spreadsheet_id: "1vlKUfJobrXW_y3Vd-yq1iLYF1MKObPmaWOWAHa53rns"  # Your Google Sheet ID (from URL)
+  worksheet_name: "Eval Results"
+
+# Vercel deployment settings
+vercel:
+  project_name: "ai-eval-matrix"
+
+# Default evaluation settings
+defaults:
+  epochs: 4
+  log_dir: "./logs"
+
+# Deployment variants (rows in spreadsheet)
+variants:
+  - name: "Claude 3.5 Sonnet"
+    model: "anthropic/claude-3-5-sonnet-20241022"
+
+  - name: "Claude 3 Haiku"
+    model: "anthropic/claude-3-haiku-20240307"
+
+  - name: "GPT-4o"
+    model: "openai/gpt-4o"
+
+  - name: "GPT-4o-mini"
+    model: "openai/gpt-4o-mini"
+
+# Evaluations (columns in spreadsheet)
+evals:
+  - name: "GPQA Diamond"
+    task: "inspect_evals/gpqa_diamond"
+    args:
+      cot: true
+
+  - name: "MMLU"
+    task: "inspect_evals/mmlu"
+    args:
+      subjects: ["astronomy", "physics"]
+
+  - name: "HumanEval"
+    task: "inspect_evals/humaneval"

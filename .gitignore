@@ -1,0 +1,19 @@
+# Environment
+.env
+
+# Credentials (sensitive!)
+credentials/
+
+# Generated reports
+reports/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.venv/
+
+# Logs (optional - may want to track these)
+# logs/
