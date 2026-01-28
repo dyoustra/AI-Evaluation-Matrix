@@ -15,18 +15,19 @@ defaults:
   log_dir: "./logs"
 
 # Deployment variants (rows in spreadsheet)
+# Using versioned model names for consistent caching
 variants:
   - name: "Claude 3.5 Sonnet"
-    model: "anthropic/claude-3-5-sonnet-20241022"
+    model: "openrouter/anthropic/claude-3-5-sonnet-20241022"
 
   - name: "Claude 3 Haiku"
-    model: "anthropic/claude-3-haiku-20240307"
+    model: "openrouter/anthropic/claude-3-haiku-20240307"
 
   - name: "GPT-4o"
-    model: "openai/gpt-4o"
+    model: "openrouter/openai/gpt-4o-2024-08-06"
 
   - name: "GPT-4o-mini"
-    model: "openai/gpt-4o-mini"
+    model: "openrouter/openai/gpt-4o-mini-2024-07-18"
 
 # Evaluations (columns in spreadsheet)
 evals:
