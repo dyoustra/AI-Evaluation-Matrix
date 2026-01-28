@@ -9,42 +9,42 @@ CLI tool for running AI model evaluations with [Inspect AI](https://inspect.aisi
 pip install -e .
 
 # Run setup for Google Cloud credentials
-eval-matrix setup
+ai-eval-matrix setup
 
 # Initialize your spreadsheet
-eval-matrix init
+ai-eval-matrix init
 
 # Run evaluations
-eval-matrix run
+ai-eval-matrix run
 ```
 
 ## Commands
 
 ```
-eval-matrix run      Run evaluations and update the matrix
-eval-matrix sync     Sync existing logs to spreadsheet
-eval-matrix deploy   Deploy HTML reports to Vercel
-eval-matrix init     Initialize spreadsheet headers
-eval-matrix setup    Google Cloud setup instructions
+ai-eval-matrix run      Run evaluations and update the matrix
+ai-eval-matrix sync     Sync existing logs to spreadsheet
+ai-eval-matrix deploy   Deploy HTML reports to Vercel
+ai-eval-matrix init     Initialize spreadsheet headers
+ai-eval-matrix setup    Google Cloud setup instructions
 ```
 
 ### Run Options
 
 ```bash
 # Run all variants × all evals
-eval-matrix run
+ai-eval-matrix run
 
 # Run specific variant(s) and eval(s)
-eval-matrix run -v "Claude 3 Haiku" -e "GPQA Diamond"
+ai-eval-matrix run -v "Claude 3 Haiku" -e "GPQA Diamond"
 
 # Override model for ad-hoc testing
-eval-matrix run -m "anthropic/claude-3-opus-20240229" -e "GPQA Diamond"
+ai-eval-matrix run -m "anthropic/claude-3-opus-20240229" -e "GPQA Diamond"
 
 # Limit samples (for testing)
-eval-matrix run --limit 10
+ai-eval-matrix run --limit 10
 
 # Skip deployment/sheets
-eval-matrix run --no-deploy --no-sheets
+ai-eval-matrix run --no-deploy --no-sheets
 ```
 
 ## Configuration

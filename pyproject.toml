@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-eval-matrix = "eval_matrix.cli:cli"
+ai-eval-matrix = "eval_matrix.cli:cli"
 
 [build-system]
 requires = ["setuptools>=61.0"]
