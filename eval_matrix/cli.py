@@ -21,11 +21,19 @@ def cli():
 @click.option("--model", "-m", help="Override model (creates ad-hoc variant)")
 @click.option("--config", "-c", "config_path", default="config.yaml", help="Config file")
 @click.option("--limit", "-l", type=int, help="Limit samples per eval")
+@click.option("--max-tasks", "-t", type=int, help="Max evals to run in parallel")
 @click.option("--no-cache", is_flag=True, help="Disable model output caching")
 @click.option("--no-deploy", is_flag=True, help="Skip Vercel deployment")
 @click.option("--no-sheets", is_flag=True, help="Skip Google Sheets update")
-def run(variant, evals, model, config_path, limit, no_cache, no_deploy, no_sheets):
-    """Run evaluations and update the matrix."""
+@click.option("--sequential", "-s", is_flag=True, help="Run variants sequentially (not in parallel)")
+def run(variant, evals, model, config_path, limit, max_tasks, no_cache, no_deploy, no_sheets, sequential):
+    """Run evaluations and update the matrix.
+
+    By default, all variants run in parallel for each eval (models don't
+    contend for resources). Use --sequential to run one variant at a time.
+
+    Use --max-tasks to run multiple evals concurrently.
+    """
     cfg = load_config(config_path)
 
     # Determine which variants to run
@@ -64,31 +72,57 @@ def run(variant, evals, model, config_path, limit, no_cache, no_deploy, no_sheet
             click.echo(f"⚠️  Sheets disabled: {err}", err=True)
             sheet = None
 
-    # Run the matrix
-    total = len(variants_to_run) * len(evals_to_run)
-    current = 0
+    # Build model list for parallel execution
+    models = [v.model for v in variants_to_run]
+    model_to_variant = {v.model: v for v in variants_to_run}
 
-    for var in variants_to_run:
-        for ev in evals_to_run:
-            current += 1
-            click.echo(f"\n[{current}/{total}] {var.name} × {ev.name}")
+    total_evals = len(evals_to_run)
+    total_cells = len(variants_to_run) * len(evals_to_run)
 
-            try:
-                # Run the eval
-                result = run_eval(
-                    model=var.model,
+    for eval_idx, ev in enumerate(evals_to_run, 1):
+        n_variants = len(variants_to_run)
+        click.echo(f"\n[{eval_idx}/{total_evals}] {ev.name} ({n_variants} variant{'s' if n_variants > 1 else ''})")
+
+        try:
+            # Run eval with all models in parallel (or sequential if requested)
+            if sequential:
+                # Run one model at a time
+                results = []
+                for var in variants_to_run:
+                    result = run_eval(
+                        model=var.model,
+                        task=ev.task,
+                        task_args=ev.args,
+                        epochs=cfg.epochs,
+                        log_dir=cfg.log_dir,
+                        limit=limit,
+                        cache=not no_cache,
+                    )
+                    results.append(result)
+            else:
+                # Run all models in parallel
+                results = run_eval(
+                    model=models if len(models) > 1 else models[0],
                     task=ev.task,
                     task_args=ev.args,
                     epochs=cfg.epochs,
                     log_dir=cfg.log_dir,
                     limit=limit,
                     cache=not no_cache,
+                    max_tasks=max_tasks,
                 )
-                click.echo(f"  ✅ {result.ci_text}")
+                # Ensure results is always a list
+                if not isinstance(results, list):
+                    results = [results]
+
+            # Process each result
+            for result in results:
+                var = model_to_variant.get(result.model)
+                var_name = var.name if var else result.model
+                click.echo(f"  ✅ {var_name}: {result.ci_text}")
 
                 # Generate HTML report
                 deployer.generate(result.log_path, result.eval_id)
-                click.echo(f"  📄 Report generated")
 
                 # Deploy if enabled
                 report_url = None
@@ -97,22 +131,21 @@ def run(variant, evals, model, config_path, limit, no_cache, no_deploy, no_sheet
                         urls = deployer.deploy(result.eval_id)
                         report_url = urls.get(result.eval_id)
                         if report_url:
-                            click.echo(f"  🚀 Deployed: {report_url}")
+                            click.echo(f"     🚀 {report_url}")
                     except Exception as err:
-                        click.echo(f"  ⚠️  Deploy failed: {err}", err=True)
+                        click.echo(f"     ⚠️  Deploy failed: {err}", err=True)
 
                 # Update sheet
-                if sheet:
+                if sheet and var:
                     try:
                         sheet.update(var.name, ev.name, result, report_url)
-                        click.echo(f"  📊 Sheet updated")
                     except Exception as err:
-                        click.echo(f"  ⚠️  Sheet update failed: {err}", err=True)
+                        click.echo(f"     ⚠️  Sheet update failed: {err}", err=True)
 
-            except Exception as err:
-                click.echo(f"  ❌ Failed: {err}", err=True)
+        except Exception as err:
+            click.echo(f"  ❌ Failed: {err}", err=True)
 
-    click.echo(f"\n✨ Done! {current} evaluation(s) completed.")
+    click.echo(f"\n✨ Done! {total_cells} evaluation(s) completed.")
 
 
 @cli.command()

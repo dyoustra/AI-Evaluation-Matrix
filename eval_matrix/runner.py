@@ -77,45 +77,65 @@ def extract_results(log: EvalLog) -> EvalResult:
 
 
 def run_eval(
-    model: str,
-    task: str,
+    model: str | list[str],
+    task: str | list[str],
     task_args: dict[str, Any] | None = None,
     epochs: int = 4,
     log_dir: str | Path = "./logs",
     limit: int | None = None,
     cache: bool = True,
-) -> EvalResult:
+    max_tasks: int | None = None,
+) -> EvalResult | list[EvalResult]:
     """Run an evaluation and return results with CIs.
 
     Args:
-        model: Model identifier (e.g., "anthropic/claude-3-haiku-20240307")
-        task: Task identifier (e.g., "inspect_evals/gpqa_diamond")
+        model: Model identifier(s). If a list, models run in parallel.
+        task: Task identifier(s). If a list, use max_tasks for parallelism.
         task_args: Additional arguments for the task
         epochs: Number of epochs (more = better CI estimation)
         log_dir: Directory to store eval logs
         limit: Max samples to run (None = all)
         cache: Enable model output caching (default: True)
+        max_tasks: Max tasks to run in parallel (for multiple tasks)
 
     Returns:
-        EvalResult with accuracy and 95% confidence interval
+        EvalResult (single model/task) or list of EvalResults (multiple)
     """
     task_args = task_args or {}
 
-    results = run_inspect_eval(
-        tasks=task,
-        model=model,
-        epochs=epochs,
-        log_dir=str(log_dir),
-        limit=limit,
-        cache=cache,
+    eval_kwargs = {
+        "tasks": task,
+        "model": model,
+        "epochs": epochs,
+        "log_dir": str(log_dir),
+        "limit": limit,
+        "cache": cache,
         **task_args,
-    )
+    }
+    if max_tasks is not None:
+        eval_kwargs["max_tasks"] = max_tasks
 
-    if not results:
+    logs = run_inspect_eval(**eval_kwargs)
+
+    if not logs:
         raise EvalError("No results returned from eval")
 
-    log = results[0]
-    return extract_results(log)
+    # Extract results from all logs
+    results = []
+    errors = []
+    for log in logs:
+        try:
+            results.append(extract_results(log))
+        except EvalError as e:
+            errors.append(f"{log.eval.model}: {e}")
+
+    if errors and not results:
+        raise EvalError(f"All evals failed: {'; '.join(errors)}")
+
+    # Return single result if single model/task, else list
+    if isinstance(model, str) and isinstance(task, str):
+        return results[0]
+    return results
 
 
 def load_eval_result(log_path: str | Path) -> EvalResult:
