@@ -22,17 +22,22 @@ def cli():
 @click.option("--config", "-c", "config_path", default="config.yaml", help="Config file")
 @click.option("--limit", "-l", type=int, help="Limit samples per eval")
 @click.option("--max-tasks", "-t", type=int, help="Max evals to run in parallel")
+@click.option("--batch", "-b", is_flag=False, flag_value=True, default=None, type=int,
+              help="Enable batch processing (~50% cost, hours to complete). Optionally specify batch size.")
 @click.option("--no-cache", is_flag=True, help="Disable model output caching")
 @click.option("--no-deploy", is_flag=True, help="Skip Vercel deployment")
 @click.option("--no-sheets", is_flag=True, help="Skip Google Sheets update")
 @click.option("--sequential", "-s", is_flag=True, help="Run variants sequentially (not in parallel)")
-def run(variant, evals, model, config_path, limit, max_tasks, no_cache, no_deploy, no_sheets, sequential):
+def run(variant, evals, model, config_path, limit, max_tasks, batch, no_cache, no_deploy, no_sheets, sequential):
     """Run evaluations and update the matrix.
 
     By default, all variants run in parallel for each eval (models don't
     contend for resources). Use --sequential to run one variant at a time.
 
     Use --max-tasks to run multiple evals concurrently.
+
+    Use --batch for ~50% cost savings (but results take hours, up to 24h).
+    Good for overnight/production runs. Not recommended for testing.
     """
     cfg = load_config(config_path)
 
@@ -79,6 +84,10 @@ def run(variant, evals, model, config_path, limit, max_tasks, no_cache, no_deplo
     total_evals = len(evals_to_run)
     total_cells = len(variants_to_run) * len(evals_to_run)
 
+    if batch:
+        batch_size = batch if isinstance(batch, int) else "default"
+        click.echo(f"⏳ Batch mode enabled (size: {batch_size}) - results may take hours")
+
     for eval_idx, ev in enumerate(evals_to_run, 1):
         n_variants = len(variants_to_run)
         click.echo(f"\n[{eval_idx}/{total_evals}] {ev.name} ({n_variants} variant{'s' if n_variants > 1 else ''})")
@@ -97,6 +106,7 @@ def run(variant, evals, model, config_path, limit, max_tasks, no_cache, no_deplo
                         log_dir=cfg.log_dir,
                         limit=limit,
                         cache=not no_cache,
+                        batch=batch,
                     )
                     results.append(result)
             else:
@@ -110,6 +120,7 @@ def run(variant, evals, model, config_path, limit, max_tasks, no_cache, no_deplo
                     limit=limit,
                     cache=not no_cache,
                     max_tasks=max_tasks,
+                    batch=batch,
                 )
                 # Ensure results is always a list
                 if not isinstance(results, list):

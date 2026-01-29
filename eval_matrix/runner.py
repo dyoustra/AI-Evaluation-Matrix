@@ -85,6 +85,7 @@ def run_eval(
     limit: int | None = None,
     cache: bool = True,
     max_tasks: int | None = None,
+    batch: bool | int | None = None,
 ) -> EvalResult | list[EvalResult]:
     """Run an evaluation and return results with CIs.
 
@@ -97,6 +98,8 @@ def run_eval(
         limit: Max samples to run (None = all)
         cache: Enable model output caching (default: True)
         max_tasks: Max tasks to run in parallel (for multiple tasks)
+        batch: Enable batch processing (True, or int for batch size).
+               Reduces costs ~50% but takes hours to complete.
 
     Returns:
         EvalResult (single model/task) or list of EvalResults (multiple)
@@ -114,6 +117,8 @@ def run_eval(
     }
     if max_tasks is not None:
         eval_kwargs["max_tasks"] = max_tasks
+    if batch is not None:
+        eval_kwargs["batch"] = batch
 
     logs = run_inspect_eval(**eval_kwargs)
 
