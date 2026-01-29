@@ -8,6 +8,9 @@ CLI tool for running AI model evaluations with [Inspect AI](https://inspect.aisi
 # Install
 pip install -e .
 
+# Set your OpenRouter API key
+export OPENROUTER_API_KEY=your-key
+
 # Run setup for Google Cloud credentials
 ai-eval-matrix setup
 
@@ -28,17 +31,17 @@ ai-eval-matrix init     Initialize spreadsheet headers
 ai-eval-matrix setup    Google Cloud setup instructions
 ```
 
-### Run Options
+## Run Options
 
 ```bash
-# Run all variants × all evals
+# Run all variants × all evals (variants run in parallel per eval)
 ai-eval-matrix run
 
 # Run specific variant(s) and eval(s)
 ai-eval-matrix run -v "Claude 3 Haiku" -e "GPQA Diamond"
 
 # Override model for ad-hoc testing
-ai-eval-matrix run -m "anthropic/claude-3-opus-20240229" -e "GPQA Diamond"
+ai-eval-matrix run -m "openrouter/anthropic/claude-3-haiku" -e "GPQA Diamond"
 
 # Limit samples (for testing)
 ai-eval-matrix run --limit 10
@@ -46,6 +49,57 @@ ai-eval-matrix run --limit 10
 # Skip deployment/sheets
 ai-eval-matrix run --no-deploy --no-sheets
 ```
+
+### Concurrency
+
+By default, all model variants run in parallel for each eval (different providers don't contend for resources):
+
+```bash
+# Default: all 4 variants run concurrently per eval
+ai-eval-matrix run
+
+# Run variants one at a time
+ai-eval-matrix run --sequential
+
+# Run multiple evals concurrently (if samples per eval are small)
+ai-eval-matrix run --max-tasks 3
+```
+
+### Batch Processing
+
+Use batch mode for ~50% cost savings on production runs. Results take hours (up to 24h) instead of minutes:
+
+```bash
+# Enable batch mode
+ai-eval-matrix run --batch
+
+# Specify batch size
+ai-eval-matrix run --batch 200
+```
+
+**When to use batch mode:**
+- Full matrix runs (overnight)
+- QA evals like GPQA, MMLU, HumanEval
+
+**When NOT to use:**
+- Quick testing/iteration
+- Agentic tasks with many turns
+
+### All Options
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--variant` | `-v` | Variant name(s) to run (repeatable) |
+| `--eval` | `-e` | Eval name(s) to run (repeatable) |
+| `--model` | `-m` | Override model (ad-hoc variant) |
+| `--config` | `-c` | Config file (default: config.yaml) |
+| `--limit` | `-l` | Limit samples per eval |
+| `--max-tasks` | `-t` | Max evals to run in parallel |
+| `--batch` | `-b` | Enable batch processing (~50% cost) |
+| `--sequential` | `-s` | Run variants sequentially |
+| `--no-cache` | | Disable model output caching |
+| `--no-deploy` | | Skip Vercel deployment |
+| `--no-sheets` | | Skip Google Sheets update |
 
 ## Configuration
 
@@ -63,20 +117,57 @@ defaults:
   epochs: 4      # More epochs = tighter CIs
   log_dir: "./logs"
 
+# Model variants (rows in spreadsheet)
+# Using OpenRouter for unified API access
 variants:
   - name: "Claude 3.5 Sonnet"
-    model: "anthropic/claude-3-5-sonnet-20241022"
+    model: "openrouter/anthropic/claude-3.5-sonnet"
+  - name: "Claude 3 Haiku"
+    model: "openrouter/anthropic/claude-3-haiku"
   - name: "GPT-4o"
-    model: "openai/gpt-4o"
+    model: "openrouter/openai/gpt-4o"
+  - name: "GPT-4o-mini"
+    model: "openrouter/openai/gpt-4o-mini"
 
+# Evaluations (columns in spreadsheet)
 evals:
   - name: "GPQA Diamond"
     task: "inspect_evals/gpqa_diamond"
     args:
       cot: true
+  - name: "MMLU"
+    task: "inspect_evals/mmlu"
+    args:
+      subjects: ["astronomy", "physics"]
+  - name: "HumanEval"
+    task: "inspect_evals/humaneval"
 ```
 
+### Model Providers
+
+You can use any provider supported by Inspect AI:
+
+```yaml
+# OpenRouter (unified API, recommended)
+model: "openrouter/anthropic/claude-3.5-sonnet"
+
+# Direct providers
+model: "anthropic/claude-3-5-sonnet-20241022"
+model: "openai/gpt-4o"
+model: "google/gemini-1.5-pro"
+```
+
+See [OpenRouter models](https://openrouter.ai/models) for available models.
+
 ## Setup
+
+### OpenRouter
+
+1. Get an API key from [OpenRouter](https://openrouter.ai/keys)
+2. Set the environment variable:
+   ```bash
+   export OPENROUTER_API_KEY=your-key
+   ```
 
 ### Google Sheets
 
