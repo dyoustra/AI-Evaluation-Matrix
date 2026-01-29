@@ -207,14 +207,14 @@ def update_result_cell(
 
     if report_url:
         formula = f'=HYPERLINK("{report_url}","{score_text}")'
-        worksheet.update(score_addr, formula, raw=False)
+        worksheet.update(score_addr, [[formula]], raw=False)
     else:
-        worksheet.update(score_addr, score_text)
+        worksheet.update(score_addr, [[score_text]])
 
     # CI cell (gray)
     ci_text = f"[{result.ci_lower:.1%}, {result.ci_upper:.1%}]"
     ci_addr = f"{col_letter(ci_col)}{row}"
-    worksheet.update(ci_addr, ci_text)
+    worksheet.update(ci_addr, [[ci_text]])
 
 
 def find_variant_row(worksheet: gspread.Worksheet, variant_name: str) -> int | None:

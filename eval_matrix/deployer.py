@@ -11,6 +11,25 @@ class DeployError(Exception):
     pass
 
 
+def sanitize_project_name(name: str) -> str:
+    """Sanitize a string for use as a Vercel project name.
+
+    Vercel project names must be:
+    - Lowercase
+    - Only letters, digits, '.', '_', '-'
+    - No '---' sequence
+    - Max 100 characters
+    """
+    # Lowercase and replace invalid chars with hyphens
+    sanitized = re.sub(r"[^a-z0-9._-]", "-", name.lower())
+    # Collapse multiple hyphens (and avoid ---)
+    sanitized = re.sub(r"-+", "-", sanitized)
+    # Strip leading/trailing hyphens
+    sanitized = sanitized.strip("-")
+    # Truncate to 100 chars
+    return sanitized[:100]
+
+
 def generate_html_bundle(
     log_path: str | Path,
     output_dir: str | Path,
@@ -187,9 +206,10 @@ class ReportDeployer:
                 raise ValueError(f"Report not found: {eval_id}")
 
             report = self.manifest["reports"][eval_id]
+            project_name = sanitize_project_name(f"{self.vercel_project}-{eval_id[:8]}")
             url = deploy_to_vercel(
                 report["report_dir"],
-                project_name=f"{self.vercel_project}-{eval_id[:8]}",
+                project_name=project_name,
             )
             report["deployed_url"] = url
             urls[eval_id] = url
@@ -197,9 +217,10 @@ class ReportDeployer:
             # Deploy all pending reports
             for eid, report in self.manifest["reports"].items():
                 if report.get("deployed_url") is None:
+                    project_name = sanitize_project_name(f"{self.vercel_project}-{eid[:8]}")
                     url = deploy_to_vercel(
                         report["report_dir"],
-                        project_name=f"{self.vercel_project}-{eid[:8]}",
+                        project_name=project_name,
                     )
                     report["deployed_url"] = url
                     urls[eid] = url
