@@ -132,17 +132,15 @@ def run(variant, evals, model, config_path, limit, max_tasks, batch, no_cache, n
                 var_name = var.name if var else result.model
                 click.echo(f"  ✅ {var_name}: {result.ci_text}")
 
-                # Generate HTML report
-                deployer.generate(result.log_path, result.eval_id)
+                # Generate HTML report (filtered to this single log)
+                deployer.generate(result.log_path, var_name, ev.name)
 
                 # Deploy if enabled
                 report_url = None
                 if not no_deploy:
                     try:
-                        urls = deployer.deploy(result.eval_id)
-                        report_url = urls.get(result.eval_id)
-                        if report_url:
-                            click.echo(f"     🚀 {report_url}")
+                        report_url = deployer.deploy(var_name, ev.name)
+                        click.echo(f"     🚀 {report_url}")
                     except Exception as err:
                         click.echo(f"     ⚠️  Deploy failed: {err}", err=True)
 
@@ -195,7 +193,7 @@ def sync(config_path):
             )
 
             if var and ev:
-                report_url = deployer.get_url(result.eval_id)
+                report_url = deployer.get_url(var.name, ev.name)
                 sheet.update(var.name, ev.name, result, report_url)
                 click.echo(f"  ✅ {var.name} × {ev.name}: {result.ci_text}")
         except Exception as err:
@@ -205,21 +203,30 @@ def sync(config_path):
 
 
 @cli.command()
-@click.option("--eval-id", "-e", help="Specific eval ID to deploy")
+@click.option("--variant", "-v", help="Variant name to deploy")
+@click.option("--eval", "-e", "eval_name", help="Eval name to deploy")
 @click.option("--config", "-c", "config_path", default="config.yaml", help="Config file")
-def deploy(eval_id, config_path):
-    """Deploy pending HTML reports to Vercel."""
+def deploy(variant, eval_name, config_path):
+    """Deploy HTML reports to Vercel.
+
+    Specify --variant and --eval to deploy a specific cell,
+    or run with no options to deploy all pending reports.
+    """
     cfg = load_config(config_path)
     deployer = ReportDeployer(vercel_project=cfg.vercel_project)
 
     click.echo("🚀 Deploying reports...")
-    urls = deployer.deploy(eval_id)
 
-    if urls:
-        for eid, url in urls.items():
-            click.echo(f"  ✅ {eid[:8]}: {url}")
+    if variant and eval_name:
+        url = deployer.deploy(variant, eval_name)
+        click.echo(f"  ✅ {variant} × {eval_name}: {url}")
     else:
-        click.echo("  No pending reports to deploy")
+        urls = deployer.deploy_all_pending()
+        if urls:
+            for key, url in urls.items():
+                click.echo(f"  ✅ {key}: {url}")
+        else:
+            click.echo("  No pending reports to deploy")
 
 
 @cli.command()

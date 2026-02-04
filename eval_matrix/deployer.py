@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -20,14 +21,15 @@ def sanitize_project_name(name: str) -> str:
     - No '---' sequence
     - Max 100 characters
     """
-    # Lowercase and replace invalid chars with hyphens
     sanitized = re.sub(r"[^a-z0-9._-]", "-", name.lower())
-    # Collapse multiple hyphens (and avoid ---)
     sanitized = re.sub(r"-+", "-", sanitized)
-    # Strip leading/trailing hyphens
     sanitized = sanitized.strip("-")
-    # Truncate to 100 chars
     return sanitized[:100]
+
+
+def cell_key(variant_name: str, eval_name: str) -> str:
+    """Create a stable key for a variant×eval cell."""
+    return f"{variant_name}/{eval_name}"
 
 
 def generate_html_bundle(
@@ -35,15 +37,10 @@ def generate_html_bundle(
     output_dir: str | Path,
     overwrite: bool = True,
 ) -> Path:
-    """Generate static HTML bundle from an eval log.
+    """Generate static HTML bundle from a single eval log.
 
-    Args:
-        log_path: Path to the .eval file
-        output_dir: Directory to write the HTML bundle
-        overwrite: Whether to overwrite existing files
-
-    Returns:
-        Path to the output directory
+    Copies the log file to an isolated temp directory so the bundle
+    contains only the relevant result, not the entire log directory.
     """
     log_path = Path(log_path)
     output_dir = Path(output_dir)
@@ -53,17 +50,22 @@ def generate_html_bundle(
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        "inspect", "view", "bundle",
-        "--log-dir", str(log_path.parent),
-        "--output-dir", str(output_dir),
-    ]
-    if overwrite:
-        cmd.append("--overwrite")
+    # Copy just this log file to a temp dir so the bundle is filtered
+    with tempfile.TemporaryDirectory(prefix="eval-bundle-") as tmp:
+        tmp_log = Path(tmp) / log_path.name
+        shutil.copy2(log_path, tmp_log)
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise DeployError(f"Failed to generate HTML bundle: {result.stderr}")
+        cmd = [
+            "inspect", "view", "bundle",
+            "--log-dir", tmp,
+            "--output-dir", str(output_dir),
+        ]
+        if overwrite:
+            cmd.append("--overwrite")
+
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise DeployError(f"Failed to generate HTML bundle: {result.stderr}")
 
     return output_dir
 
@@ -75,11 +77,6 @@ def deploy_to_vercel(
 ) -> str:
     """Deploy a directory to Vercel.
 
-    Args:
-        directory: Directory to deploy
-        project_name: Vercel project name (optional)
-        prod: Deploy to production (vs preview)
-
     Returns:
         Deployment URL
     """
@@ -87,11 +84,8 @@ def deploy_to_vercel(
     if not directory.exists():
         raise FileNotFoundError(f"Directory not found: {directory}")
 
-    # Check if vercel CLI is available
     if not shutil.which("vercel"):
-        raise DeployError(
-            "Vercel CLI not found. Install with: npm i -g vercel"
-        )
+        raise DeployError("Vercel CLI not found. Install with: npm i -g vercel")
 
     cmd = ["vercel", "--yes"]
     if prod:
@@ -99,27 +93,18 @@ def deploy_to_vercel(
     if project_name:
         cmd.extend(["--name", project_name])
 
-    result = subprocess.run(
-        cmd,
-        cwd=directory,
-        capture_output=True,
-        text=True,
-    )
+    result = subprocess.run(cmd, cwd=directory, capture_output=True, text=True)
 
     if result.returncode != 0:
         raise DeployError(f"Vercel deployment failed: {result.stderr}")
 
-    # Parse URL from output (last line usually)
+    # Parse URL from output
     output = result.stdout.strip()
-    lines = output.split("\n")
-
-    # Look for URL in output
-    for line in reversed(lines):
+    for line in reversed(output.split("\n")):
         line = line.strip()
         if line.startswith("https://"):
             return line
 
-    # Fallback: try to extract any URL
     url_match = re.search(r"https://[^\s]+", output)
     if url_match:
         return url_match.group(0)
@@ -127,22 +112,12 @@ def deploy_to_vercel(
     raise DeployError(f"Could not find deployment URL in output: {output}")
 
 
-def get_report_url(base_url: str, eval_id: str) -> str:
-    """Construct the report URL for a specific eval.
-
-    Args:
-        base_url: Base Vercel deployment URL
-        eval_id: Evaluation ID
-
-    Returns:
-        Full URL to the report
-    """
-    # Inspect bundles create index.html at root
-    return f"{base_url.rstrip('/')}/index.html"
-
-
 class ReportDeployer:
-    """Manages HTML report generation and deployment."""
+    """Manages HTML report generation and deployment.
+
+    Reports are keyed by variant×eval cell (not by eval_id), so re-running
+    the same cell overwrites in place with a stable Vercel project name.
+    """
 
     def __init__(
         self,
@@ -153,82 +128,99 @@ class ReportDeployer:
         self.vercel_project = vercel_project
         self.reports_dir.mkdir(parents=True, exist_ok=True)
 
-        # Track generated reports
         self.manifest_path = self.reports_dir / "manifest.json"
         self.manifest = self._load_manifest()
 
     def _load_manifest(self) -> dict:
-        """Load or create the reports manifest."""
         if self.manifest_path.exists():
-            return json.loads(self.manifest_path.read_text())
-        return {"reports": {}}
+            data = json.loads(self.manifest_path.read_text())
+            # Migrate from old eval_id-based format
+            if "cells" not in data:
+                data = {"cells": {}}
+                self.manifest_path.write_text(json.dumps(data, indent=2))
+            return data
+        return {"cells": {}}
 
     def _save_manifest(self) -> None:
-        """Save the reports manifest."""
         self.manifest_path.write_text(json.dumps(self.manifest, indent=2))
 
-    def generate(self, log_path: str | Path, eval_id: str) -> Path:
-        """Generate HTML report for an eval.
+    def _project_name(self, variant_name: str, eval_name: str) -> str:
+        return sanitize_project_name(
+            f"{self.vercel_project}-{variant_name}-{eval_name}"
+        )
 
-        Args:
-            log_path: Path to the .eval file
-            eval_id: Unique identifier for this eval
+    def _report_dir(self, variant_name: str, eval_name: str) -> Path:
+        dir_name = sanitize_project_name(f"{variant_name}-{eval_name}")
+        return self.reports_dir / dir_name
 
-        Returns:
-            Path to the generated report directory
+    def generate(
+        self,
+        log_path: str | Path,
+        variant_name: str,
+        eval_name: str,
+    ) -> Path:
+        """Generate HTML report for a specific variant×eval cell.
+
+        Bundles only the single log file, not the entire log directory.
         """
-        report_dir = self.reports_dir / eval_id
+        report_dir = self._report_dir(variant_name, eval_name)
         generate_html_bundle(log_path, report_dir)
 
-        self.manifest["reports"][eval_id] = {
+        key = cell_key(variant_name, eval_name)
+        self.manifest["cells"][key] = {
             "log_path": str(log_path),
             "report_dir": str(report_dir),
-            "deployed_url": None,
+            "variant": variant_name,
+            "eval": eval_name,
+            "deployed_url": self.manifest.get("cells", {}).get(key, {}).get("deployed_url"),
         }
         self._save_manifest()
 
         return report_dir
 
-    def deploy(self, eval_id: str | None = None) -> dict[str, str]:
-        """Deploy report(s) to Vercel.
+    def deploy(
+        self,
+        variant_name: str,
+        eval_name: str,
+    ) -> str:
+        """Deploy a specific variant×eval report to Vercel.
 
-        Args:
-            eval_id: Specific eval to deploy, or None for all pending
+        Uses a stable project name so re-runs overwrite in place.
 
         Returns:
-            Dict of eval_id -> deployment URL
+            Deployment URL
+        """
+        key = cell_key(variant_name, eval_name)
+        cell = self.manifest.get("cells", {}).get(key)
+        if not cell:
+            raise ValueError(f"No report generated for {key}")
+
+        project_name = self._project_name(variant_name, eval_name)
+        url = deploy_to_vercel(cell["report_dir"], project_name=project_name)
+
+        cell["deployed_url"] = url
+        self._save_manifest()
+        return url
+
+    def deploy_all_pending(self) -> dict[str, str]:
+        """Deploy all cells that haven't been deployed yet.
+
+        Returns:
+            Dict of cell_key -> deployment URL
         """
         urls = {}
-
-        if eval_id:
-            # Deploy specific report
-            if eval_id not in self.manifest["reports"]:
-                raise ValueError(f"Report not found: {eval_id}")
-
-            report = self.manifest["reports"][eval_id]
-            project_name = sanitize_project_name(f"{self.vercel_project}-{eval_id[:8]}")
-            url = deploy_to_vercel(
-                report["report_dir"],
-                project_name=project_name,
-            )
-            report["deployed_url"] = url
-            urls[eval_id] = url
-        else:
-            # Deploy all pending reports
-            for eid, report in self.manifest["reports"].items():
-                if report.get("deployed_url") is None:
-                    project_name = sanitize_project_name(f"{self.vercel_project}-{eid[:8]}")
-                    url = deploy_to_vercel(
-                        report["report_dir"],
-                        project_name=project_name,
-                    )
-                    report["deployed_url"] = url
-                    urls[eid] = url
+        for key, cell in self.manifest.get("cells", {}).items():
+            if cell.get("deployed_url") is None:
+                project_name = self._project_name(cell["variant"], cell["eval"])
+                url = deploy_to_vercel(cell["report_dir"], project_name=project_name)
+                cell["deployed_url"] = url
+                urls[key] = url
 
         self._save_manifest()
         return urls
 
-    def get_url(self, eval_id: str) -> str | None:
-        """Get the deployed URL for a report."""
-        report = self.manifest["reports"].get(eval_id)
-        return report.get("deployed_url") if report else None
+    def get_url(self, variant_name: str, eval_name: str) -> str | None:
+        """Get the deployed URL for a cell."""
+        key = cell_key(variant_name, eval_name)
+        cell = self.manifest.get("cells", {}).get(key)
+        return cell.get("deployed_url") if cell else None

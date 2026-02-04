@@ -15,5 +15,5 @@ dist/
 build/
 .venv/
 
-# Logs (optional - may want to track these)
-# logs/
+# Eval logs (powers cache, not needed in git)
+logs/
